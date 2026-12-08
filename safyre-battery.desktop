@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Battery
+Comment=How full the battery is, as a drop of water
+Exec=safyre-battery
+Icon=battery
+Categories=Utility;
+StartupWMClass=safyre-battery

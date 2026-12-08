@@ -1,9 +1,9 @@
-use std::path::Path;
-
-use safyre_battery::battery;
-
 fn main() {
-    let reading =
-        battery::find(Path::new("/sys/class/power_supply")).and_then(|b| battery::read(&b, None));
-    println!("{reading:?}");
+    // Hidden: `--demo-tilt` pushes the water sideways for a second at start,
+    // for screenshots of the slosh.
+    let demo_tilt = std::env::args().skip(1).any(|a| a == "--demo-tilt");
+    if let Err(e) = safyre_battery::app::run(demo_tilt) {
+        eprintln!("safyre-battery: {e:#}");
+        std::process::exit(1);
+    }
 }

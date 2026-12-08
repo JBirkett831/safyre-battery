@@ -3,8 +3,9 @@
 pub const COLUMNS: usize = 64;
 
 /// Resting gravity in unit-circle units per s² (the circle is 2 units across,
-/// so 10 = 5 drop-diameters/s²). Sets how far a drag tilts the surface:
-/// slope = −accel / gravity, so a 5 diameters/s² flick tilts it ~45°.
+/// so 10 = 5 drop-diameters/s²). With `TILT_GAIN`, sets how far a drag
+/// tilts the surface: slope ≈ −gain × accel / gravity (softly capped), so a
+/// steady 30 diameters/s² push tilts it ~16°, 100 about 40°.
 const GRAVITY: f32 = 10.0;
 /// Effective gravity is clamped to this range of `GRAVITY` (free fall stays
 /// slightly heavy; hard upward jerks cannot make waves outrun the sub-step).
@@ -16,8 +17,13 @@ const DEPTH: f32 = 2.5;
 const DAMPING: f32 = 3.5;
 /// Viscosity: damps short ripples harder than the main slosh.
 const VISCOSITY: f32 = 0.05;
-/// Steepest tilt the surface will take, in height per unit of width.
+/// Steepest tilt the surface will take, in height per unit of width; it is
+/// approached softly (tanh), never hit.
 const MAX_SLOPE: f32 = 1.2;
+/// How strongly a drag tilts the surface. A hand-dragged drop accelerates
+/// at tens to hundreds of diameters/s², far past what tilts it fully at
+/// real gravity, so the push is scaled down to keep the tilt proportional.
+const TILT_GAIN: f32 = 0.05;
 /// Farthest a column may stray from the level, and from the circle's centre,
 /// so the surface stays near the circle (heights stay within ±1.5).
 const MAX_DEVIATION: f32 = 1.2;
@@ -110,7 +116,8 @@ impl Water {
         let gravity =
             (GRAVITY - 2.0 * ay).clamp(GRAVITY * GRAVITY_RANGE.0, GRAVITY * GRAVITY_RANGE.1);
         // The water lags: accelerating right piles it up on the left.
-        let slope = (-2.0 * ax / gravity).clamp(-MAX_SLOPE, MAX_SLOPE);
+        // Softly capped, so a harder drag still tilts it further.
+        let slope = MAX_SLOPE * (-2.0 * TILT_GAIN * ax / gravity / MAX_SLOPE).tanh();
         let c2 = gravity * DEPTH;
         let n = (dt / SUB_STEP).ceil() as usize;
         if n == 0 {
