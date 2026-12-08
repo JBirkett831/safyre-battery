@@ -31,10 +31,21 @@ const MAX_FRAME: f32 = 0.05;
 const DEMO_ACCEL: f32 = 30.0;
 const DEMO_SECS: f32 = 1.0;
 
-/// Whether the drop needs drawing every frame: the water is moving, or
-/// bubbles rise while charging (an empty drop has none).
+/// Whether the drop needs drawing every frame: the water is moving (and its
+/// surface is drawn: not when empty or full), or bubbles rise while charging
+/// (an empty drop has none).
 pub fn needs_frames(water: &Water, reading: Option<Reading>) -> bool {
-    !water.settled() || reading.is_some_and(|r| r.charging && r.percent > 0)
+    (fill_shown(reading) == Fill::Surface && !water.settled())
+        || reading.is_some_and(|r| r.charging && r.percent > 0)
+}
+
+/// What the water shows for a reading (no battery: empty).
+fn fill_shown(reading: Option<Reading>) -> Fill {
+    match reading.map(|r| r.percent) {
+        None | Some(0) => Fill::Empty,
+        Some(100..) => Fill::Full,
+        Some(_) => Fill::Surface,
+    }
 }
 
 /// Run the gauge until its window closes. `demo_tilt`: push the water
@@ -129,7 +140,7 @@ impl App {
     fn animating(&self, now: Instant) -> bool {
         needs_frames(&self.water, self.reading)
             || !self.bubbles.is_empty()
-            || self.accel(now) != (0.0, 0.0)
+            || (fill_shown(self.reading) == Fill::Surface && self.accel(now) != (0.0, 0.0))
             || matches!(self.demo, Some(None))
     }
 
@@ -157,17 +168,10 @@ impl App {
         self.water.step(dt, self.accel(now));
         let charging = self.reading.is_some_and(|r| r.charging);
         self.bubbles.step(dt, self.water.heights(), charging);
-        let (fill, text) = match self.reading {
-            None => (Fill::Empty, "—".to_string()),
-            Some(r) => (
-                match r.percent {
-                    0 => Fill::Empty,
-                    100.. => Fill::Full,
-                    _ => Fill::Surface,
-                },
-                format!("{}%", r.percent),
-            ),
-        };
+        let fill = fill_shown(self.reading);
+        let text = self
+            .reading
+            .map_or("—".to_string(), |r| format!("{}%", r.percent));
         let (Some(gpu), Some(renderer)) = (&self.gpu, &mut self.renderer) else {
             return;
         };
@@ -354,6 +358,20 @@ mod tests {
         let mut w = Water::new(0.58);
         w.step(0.016, (5.0, 0.0));
         assert!(needs_frames(&w, reading(false)));
+    }
+
+    #[test]
+    fn moving_water_that_is_not_drawn_needs_no_frames() {
+        // Empty and full drops draw no surface: its motion is invisible.
+        let mut w = Water::new(1.0);
+        w.step(0.016, (5.0, 0.0));
+        assert!(!w.settled());
+        let at = |percent, charging| Some(Reading { percent, charging });
+        assert!(!needs_frames(&w, at(100, false)));
+        assert!(!needs_frames(&w, at(0, false)));
+        assert!(!needs_frames(&w, None));
+        // Bubbles while charging still rise in a full drop.
+        assert!(needs_frames(&w, at(100, true)));
     }
 
     #[test]

@@ -41,13 +41,24 @@ pub struct Kinematics {
 
 const MIN_STEP_MS: u64 = 4;
 const MAX_AGE_MS: u64 = 100;
+/// Further than this between two samples is a jump, not motion.
+const MAX_JUMP_DIAMETERS: f32 = 3.0;
 
 impl Kinematics {
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Add a sample. A jump of more than `MAX_JUMP_DIAMETERS` from the last
+    /// one (the drop crossed onto another monitor, whose page coordinates
+    /// start afresh) is not motion: the history starts again from it.
     pub fn push(&mut self, s: Sample) {
+        if let Some(last) = self.samples.last() {
+            let jump = (s.x - last.x).hypot(s.y - last.y);
+            if jump > MAX_JUMP_DIAMETERS * s.diameter.max(last.diameter) {
+                self.samples.clear();
+            }
+        }
         self.samples.push(s);
         if self.samples.len() > 64 {
             self.samples.drain(..32);
@@ -165,6 +176,27 @@ mod tests {
         k.push(s(1001, 0.0, 0.0));
         k.push(s(1002, 0.0, 0.0));
         assert_eq!(k.accel(1002), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_jump_to_another_monitor_starts_afresh() {
+        // Page-local coordinates: crossing onto the next monitor jumps x by
+        // a page width in one sample. That is not motion.
+        let mut k = Kinematics::new();
+        for i in 0..4u64 {
+            k.push(s(1000 + i * 8, 1800.0 + i as f32 * 4.0, 0.0));
+        }
+        k.push(s(1032, 16.0, 0.0));
+        assert_eq!(k.accel(1032), (0.0, 0.0));
+        // Steady motion from there reads as steady.
+        for i in 1..3u64 {
+            k.push(s(1032 + i * 8, 16.0 + i as f32 * 4.0, 0.0));
+        }
+        let (ax, ay) = k.accel(1048);
+        assert!(ax.abs() < 0.01 && ay.abs() < 0.01, "{ax} {ay}");
+        // A move within 3 diameters is still motion.
+        k.push(s(1056, 16.0 + 8.0 + 80.0, 0.0));
+        assert_ne!(k.accel(1056).0, 0.0);
     }
 
     #[test]

@@ -8,17 +8,19 @@ pub struct Reading {
     pub charging: bool,
 }
 
-/// The first supply with type Battery under `dir` (normally
-/// /sys/class/power_supply). None if there is no battery.
+/// The first system supply with type Battery under `dir` (normally
+/// /sys/class/power_supply). Peripherals' batteries (`scope` Device, say a
+/// mouse's) don't count. None if there is no battery.
 pub fn find(dir: &Path) -> Option<PathBuf> {
     let mut supplies: Vec<PathBuf> = std::fs::read_dir(dir)
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .collect();
     supplies.sort();
-    supplies
-        .into_iter()
-        .find(|p| text(&p.join("type")).as_deref() == Some("Battery"))
+    supplies.into_iter().find(|p| {
+        text(&p.join("type")).as_deref() == Some("Battery")
+            && text(&p.join("scope")).as_deref() != Some("Device")
+    })
 }
 
 fn text(path: &Path) -> Option<String> {
@@ -72,6 +74,22 @@ mod tests {
         supply(d.path(), "macsmc-ac", &[("type", "Mains\n")]);
         supply(d.path(), "tps6598x-source-psy-1-0038", &[("type", "USB\n")]);
         let b = supply(d.path(), "macsmc-battery", &[("type", "Battery\n")]);
+        assert_eq!(find(d.path()), Some(b));
+    }
+
+    #[test]
+    fn skips_peripheral_batteries() {
+        let d = tempfile::tempdir().unwrap();
+        supply(
+            d.path(),
+            "hid-aa:bb-battery",
+            &[("type", "Battery\n"), ("scope", "Device\n")],
+        );
+        let b = supply(
+            d.path(),
+            "macsmc-battery",
+            &[("type", "Battery\n"), ("scope", "System\n")],
+        );
         assert_eq!(find(d.path()), Some(b));
     }
 
